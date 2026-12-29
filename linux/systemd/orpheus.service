@@ -1,0 +1,15 @@
+[Unit]
+Description=Orpheus, USB tablet as an audio output
+After=pipewire.service wireplumber.service
+BindsTo=pipewire.service
+
+[Service]
+ExecStart=@PREFIX@/bin/orpheus
+Restart=on-failure
+RestartSec=2
+# The adb server may have been started from here, but others use it as well.
+KillMode=process
+Slice=session.slice
+
+[Install]
+WantedBy=pipewire.service
