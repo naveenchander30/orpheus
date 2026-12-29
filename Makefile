@@ -39,10 +39,13 @@ uninstall:
 		$(DESTDIR)$(UNITS)/orpheus.service
 
 # Silent: runs against a private PipeWire without a sound card.
-check: $(BUILD)/orpheus
+check: $(BUILD)/orpheus $(BUILD)/slow_threads.so
 	$(CC) -Wall -O2 -o $(BUILD)/test_clock tests/test_clock.c linux/src/clock.c -lm
 	$(BUILD)/test_clock
 	python3 tests/test_stream.py
+
+$(BUILD)/slow_threads.so: tests/slow_threads.c | $(BUILD)
+	$(CC) -Wall -O2 -shared -fPIC -o $@ $<
 
 clean:
 	rm -rf $(BUILD)

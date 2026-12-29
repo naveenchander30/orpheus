@@ -35,7 +35,7 @@ WIREPLUMBER = """wireplumber.profiles = { main = {
 class Rig:
     """A private PipeWire, a simulated tablet and the daemon."""
 
-    def __init__(self, name, props=None, options=(), **tablet):
+    def __init__(self, name, props=None, options=(), preload=None, **tablet):
         self.name = name
         self.dir = tempfile.mkdtemp(prefix="orpheus-", dir=os.environ["XDG_RUNTIME_DIR"])
         self.procs = []
@@ -62,8 +62,10 @@ class Rig:
         self.wait(lambda: os.path.exists(os.path.join(self.dir, "pipewire-0")), "PipeWire")
         self.spawn("wireplumber")
         time.sleep(1)
-        self.daemon = self.spawn(DAEMON, "--verbose", "--player", __file__, *options,
-                                 env={"PIPEWIRE_PROPS": json.dumps(props)} if props else {})
+        env = {"PIPEWIRE_PROPS": json.dumps(props)} if props else {}
+        if preload:
+            env["LD_PRELOAD"] = os.path.join(os.path.dirname(os.path.abspath(DAEMON)), preload)
+        self.daemon = self.spawn(DAEMON, "--verbose", "--player", __file__, *options, env=env)
 
     def spawn(self, *cmd, env=None):
         log = open(os.path.join(self.dir, os.path.basename(cmd[0]) + ".log"), "ab")
@@ -243,6 +245,12 @@ def not_authorized_yet(rig):
     yield "waits for the USB debugging prompt, then connects"
 
 
+def busy_while_connecting(rig):
+    rig.wait(rig.sink, "the output")
+    time.sleep(1)
+    yield "a tablet that answers before its thread is set up does no harm"
+
+
 # Each PipeWire asks the system for real time threads, which are rationed. The
 # scenarios that need them go first, without the others competing.
 GROUPS = [
@@ -256,6 +264,7 @@ GROUPS = [
         (slow_speaker, {"warmup": 0.15}),
         (not_a_cable, {"connection": "SOCKET"}),
         (not_authorized_yet, {"state": "UNAUTHORIZED"}),
+        (busy_while_connecting, {"preload": "slow_threads.so"}),
     ],
 ]
 
@@ -271,6 +280,8 @@ def run(scenario, args):
     except Exception as e:  # noqa: BLE001 - report every kind of failure alike
         failed = True
         lines.append(f"FAIL {type(e).__name__}: {e}")
+        if rig.daemon.poll() is not None:
+            lines.append(f"     | the daemon had died with {rig.daemon.returncode}")
         t = rig.tablet
         zero = t.events[0][0] if t.events else 0
         lines.append("     | gaps in arriving audio: " + ", ".join(f"{ms:.0f} ms at {at - zero:.1f} s" for at, ms in t.gaps))
