@@ -38,9 +38,11 @@ uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/bin/orpheus $(DESTDIR)$(PREFIX)/share/orpheus/orpheus-player.jar \
 		$(DESTDIR)$(UNITS)/orpheus.service
 
-check: | $(BUILD)
+# Silent: runs against a private PipeWire without a sound card.
+check: $(BUILD)/orpheus
 	$(CC) -Wall -O2 -o $(BUILD)/test_clock tests/test_clock.c linux/src/clock.c -lm
 	$(BUILD)/test_clock
+	python3 tests/test_stream.py
 
 clean:
 	rm -rf $(BUILD)
