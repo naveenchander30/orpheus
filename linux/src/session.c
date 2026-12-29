@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <math.h>
 #include <poll.h>
+#include <semaphore.h>
 #include <stdatomic.h>
 #include <stdlib.h>
 #include <string.h>
@@ -58,6 +59,7 @@ struct session {
 	uint64_t latency_ns;
 	struct spa_thread_utils *threads;
 	struct spa_thread *thread;
+	sem_t thread_known;		/* posted once `thread` is set */
 
 	/* data thread, which PipeWire runs in real time */
 	struct spa_source *timer;
@@ -671,6 +673,10 @@ static void *network_thread(void *data)
 	struct link *l = calloc(1, sizeof(*l));
 	int retry = 1, res;
 
+	/* On a busy machine this thread can get far before the one that
+	 * started it learns its handle, which is needed below. */
+	while (sem_wait(&s->thread_known) < 0 && errno == EINTR)
+		;
 	while (l != NULL && !atomic_load(&s->quit)) {
 		l->started = false;
 		l->in_used = 0;
@@ -717,6 +723,7 @@ struct session *session_new(const struct session_config *config,
 	atomic_store(&s->present, true);
 	spa_ringbuffer_init(&s->ring);
 	s->ring_data = calloc(1, RING_SIZE);
+	sem_init(&s->thread_known, 0, 0);
 	s->wake = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
 	s->grace = pw_loop_add_timer(config->loop, on_grace_over, s);
 	/* Only threads that PipeWire made can ask it for real time priority. */
@@ -731,10 +738,12 @@ struct session *session_new(const struct session_config *config,
 			pw_loop_destroy_source(config->loop, s->grace);
 		if (s->wake >= 0)
 			close(s->wake);
+		sem_destroy(&s->thread_known);
 		free(s->ring_data);
 		free(s);
 		return NULL;
 	}
+	sem_post(&s->thread_known);
 	return s;
 }
 
@@ -754,6 +763,7 @@ void session_destroy(struct session *s)
 	sink_destroy(s);
 	pw_loop_destroy_source(s->config.loop, s->grace);
 	close(s->wake);
+	sem_destroy(&s->thread_known);
 	free(s->ring_data);
 	free(s);
 }
