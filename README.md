@@ -73,3 +73,5 @@ mode. The wire format is in `linux/src/proto.h`.
 `make check` is silent. It runs the real program against a private PipeWire with
 no sound card and a simulated tablet, and covers bit exact audio, volume, clock
 drift, USB stalls, unplugging and authorisation. It takes about a minute.
+The timing is real, so on an overloaded laptop PipeWire itself can lose a cycle
+and fail the bit exact check. Try again when it is less busy.
