@@ -27,9 +27,14 @@
 #include "proto.h"
 
 #define REMOTE_PLAYER	"/data/local/tmp/orpheus-player.jar"
-/* The player speaks the protocol on stdout, so nothing else may write there. */
-#define PLAYER_COMMAND	"exec:CLASSPATH=" REMOTE_PLAYER \
-			" exec app_process / dev.orpheus.Player 2>/dev/null"
+/* The player speaks the protocol on stdout, so nothing else may write there. If it
+ * gets killed, the shell that started it is still there to put the volume back.
+ * Android sends both a SIGHUP when the connection closes, which would end them
+ * before they can do that. They notice the closed connection anyway. */
+#define PLAYER_COMMAND(option) \
+	"exec:exec 2>/dev/null; trap '' HUP; export CLASSPATH=" REMOTE_PLAYER "; " \
+	"app_process / dev.orpheus.Player" option " || " \
+	"app_process / dev.orpheus.Player repair-volume </dev/null >/dev/null"
 
 #define RING_SIZE	(1u << 19)	/* 1.3 s, must be a power of two */
 #define RING_MASK	(RING_SIZE - 1)
@@ -424,6 +429,7 @@ struct link {
 	uint32_t skip;		/* frames to drop */
 	uint32_t settling;	/* measurements left until a skip is over */
 	uint32_t underruns;
+	struct orpheus_volume volume;	/* last heard of, to say things once */
 	uint64_t slowest_send;	/* from the ring to adb, for the log */
 	struct orpheus_clock clock;
 	uint8_t in[4096];
@@ -605,11 +611,48 @@ static int handle_status(struct session *s, struct link *l,
 	return 0;
 }
 
+static void handle_volume(struct session *s, struct link *l,
+		const struct orpheus_volume *v)
+{
+	if (memcmp(v, &l->volume, sizeof(*v)) == 0)
+		return;
+	l->volume = *v;
+	switch (v->event) {
+	case ORPHEUS_VOLUME_RAISED:
+		log_info("%s: turned its media volume up from %u to %u",
+				s->model, v->volume, v->max);
+		break;
+	case ORPHEUS_VOLUME_RESTORED:
+		log_info("%s: put its media volume back to %u of %u",
+				s->model, v->volume, v->max);
+		break;
+	case ORPHEUS_VOLUME_CHANGED:
+		log_info("%s: someone set its media volume to %u of %u, leaving it there",
+				s->model, v->volume, v->max);
+		break;
+	case ORPHEUS_VOLUME_OTHER_OUTPUT:
+		log_info("%s: does not play through its own speaker, "
+				"leaving its media volume at %u of %u",
+				s->model, v->volume, v->max);
+		break;
+	case ORPHEUS_VOLUME_REFUSED:
+		log_info("%s: cannot turn up its media volume, it is at %u of %u",
+				s->model, v->volume, v->max);
+		break;
+	case ORPHEUS_VOLUME_KEPT:
+		if (v->volume < v->max / 2)
+			log_info("%s: its media volume is only at %u of %u",
+					s->model, v->volume, v->max);
+		break;
+	}
+}
+
 /* Read what the player sent. Returns -1 when the connection is gone. */
 static int receive(struct session *s, struct link *l)
 {
 	struct orpheus_header header;
 	struct orpheus_status status;
+	struct orpheus_volume volume;
 	size_t used = 0;
 	ssize_t n = recv(l->fd, l->in + l->in_used, sizeof(l->in) - l->in_used, MSG_DONTWAIT);
 
@@ -631,6 +674,9 @@ static int receive(struct session *s, struct link *l)
 			memcpy(&status, l->in + used + sizeof(header), sizeof(status));
 			if (handle_status(s, l, &status) < 0)
 				return -1;
+		} else if (header.type == ORPHEUS_MSG_VOLUME && header.length >= sizeof(volume)) {
+			memcpy(&volume, l->in + used + sizeof(header), sizeof(volume));
+			handle_volume(s, l, &volume);
 		}
 		used += sizeof(header) + header.length;
 	}
@@ -695,7 +741,8 @@ static int start_player(struct session *s)
 
 	if (adb_push(s->serial, s->config.player_path, REMOTE_PLAYER) < 0)
 		return -1;
-	if ((fd = adb_open(s->serial, PLAYER_COMMAND)) >= 0)
+	if ((fd = adb_open(s->serial, s->config.keep_volume ?
+			PLAYER_COMMAND(" keep-volume") : PLAYER_COMMAND(""))) >= 0)
 		setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
 	return fd;
 }
@@ -756,6 +803,7 @@ static void *network_thread(void *data)
 	while (l != NULL && !atomic_load(&s->quit)) {
 		l->started = false;
 		l->in_used = 0;
+		l->volume = (struct orpheus_volume) { 0 };
 		if ((l->fd = start_player(s)) >= 0 && handshake(s, l) == 0) {
 			retry = 1;
 			atomic_store(&s->connected, true);

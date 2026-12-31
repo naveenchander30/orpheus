@@ -233,6 +233,7 @@ static void usage(FILE *out)
 		"\n"
 		"  -l, --latency MS     start with this buffer on the tablet, 10 to 250\n"
 		"                       (default 50, or what the tablet needed last time)\n"
+		"      --keep-volume    leave the media volume of the tablet alone\n"
 		"  -p, --player FILE    tablet player (default " PLAYER_PATH ")\n"
 		"  -v, --verbose        log buffer and clock measurements\n"
 		"      --allow-network  also use emulators and wireless debugging\n"
@@ -246,6 +247,7 @@ int main(int argc, char *argv[])
 		{ "player", required_argument, NULL, 'p' },
 		{ "verbose", no_argument, NULL, 'v' },
 		{ "allow-network", no_argument, NULL, 'n' },
+		{ "keep-volume", no_argument, NULL, 'k' },
 		{ "help", no_argument, NULL, 'h' },
 		{ 0 },
 	};
@@ -274,6 +276,9 @@ int main(int argc, char *argv[])
 			break;
 		case 'n':
 			app.allow_network = true;
+			break;
+		case 'k':
+			app.config.keep_volume = true;
 			break;
 		case 'h':
 			usage(stdout);

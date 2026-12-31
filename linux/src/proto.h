@@ -23,6 +23,17 @@ enum orpheus_msg {
 	/* tablet to laptop */
 	ORPHEUS_MSG_READY = 16,		/* struct orpheus_hello */
 	ORPHEUS_MSG_STATUS = 17,	/* struct orpheus_status */
+	ORPHEUS_MSG_VOLUME = 18,	/* struct orpheus_volume */
+};
+
+/* What happened to the tablet's media volume. */
+enum orpheus_volume_event {
+	ORPHEUS_VOLUME_RAISED = 1,
+	ORPHEUS_VOLUME_RESTORED = 2,
+	ORPHEUS_VOLUME_CHANGED = 3,	/* by the user, so it stays */
+	ORPHEUS_VOLUME_OTHER_OUTPUT = 4, /* not the speaker, so it stays */
+	ORPHEUS_VOLUME_REFUSED = 5,	/* Android would not */
+	ORPHEUS_VOLUME_KEPT = 6,	/* --keep-volume */
 };
 
 struct orpheus_header {
@@ -45,6 +56,12 @@ struct orpheus_status {
 					 * while the player's own silence plays */
 	uint32_t output_frames;		/* delay from the mixer to the speaker */
 	uint32_t underruns;		/* since START */
+};
+
+struct orpheus_volume {
+	uint32_t event;
+	uint32_t volume;		/* before it was raised, otherwise as it is now */
+	uint32_t max;
 };
 
 #endif

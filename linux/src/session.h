@@ -12,6 +12,7 @@ struct session_config {
 	const char *player_path;	/* orpheus-player.jar on this machine */
 	uint32_t latency_ms;		/* buffer on the tablet to start with */
 	bool remember;			/* start with what it needed last time */
+	bool keep_volume;		/* do not touch the tablet's media volume */
 };
 
 struct session *session_new(const struct session_config *config,

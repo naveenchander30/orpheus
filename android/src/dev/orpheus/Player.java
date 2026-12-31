@@ -7,22 +7,29 @@ import android.system.OsConstants;
 import android.util.Log;
 
 import java.io.EOFException;
+import java.io.File;
 import java.io.FileDescriptor;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
+import java.util.Arrays;
+import java.util.List;
 
 /**
  * Plays what the laptop sends.
  *
  * <p>The laptop starts this with app_process over adb and talks to it through stdin and stdout, so
  * the audio cannot take any route but the adb connection. The process ends when that closes.
+ *
+ * <p>With "keep-volume" it leaves the media volume alone. With "repair-volume" it only puts back the
+ * volume that a player before it could not, because it was killed.
  */
 public final class Player {
     private static final String TAG = "Orpheus";
     private static final int MAX_PAYLOAD = 1 << 20;
     private static final long STATUS_INTERVAL_MS = 25;
     private static final long WAKING_INTERVAL_MS = 4;
+    private static final File VOLUME_NOTE = new File("/data/local/tmp/orpheus-volume");
 
     private Player() {}
 
@@ -30,7 +37,12 @@ public final class Player {
         int exitCode = 0;
         try {
             ShellApp.prepare();
-            run();
+            List<String> options = Arrays.asList(args);
+            if (options.contains("repair-volume")) {
+                volumeKeeper(null, true, (what, volume, max) -> {}).repair();
+            } else {
+                run(!options.contains("keep-volume"));
+            }
         } catch (EOFException e) {
             Log.i(TAG, "laptop disconnected");
         } catch (Throwable e) {
@@ -41,7 +53,14 @@ public final class Player {
         System.exit(exitCode);
     }
 
-    private static void run() throws IOException {
+    private static VolumeKeeper volumeKeeper(
+            Output output, boolean enabled, VolumeKeeper.Listener listener)
+            throws ReflectiveOperationException {
+        MediaVolume speaker = new MediaVolume(ShellApp.context(), output);
+        return new VolumeKeeper(speaker, VOLUME_NOTE, Process.myPid(), enabled, listener);
+    }
+
+    private static void run(boolean raiseVolume) throws IOException, ReflectiveOperationException {
         ByteBuffer header = buffer(Protocol.HEADER_SIZE);
         ByteBuffer payload = buffer(64 * 1024);
 
@@ -55,9 +74,10 @@ public final class Player {
             throw new IOException("unexpected greeting");
         }
         Output output = new Output(payload.getInt(16));
+        VolumeKeeper volume = volumeKeeper(output, raiseVolume, Player::sendVolume);
         sendReady(payload.getInt(16));
 
-        Thread reporter = new Thread(() -> report(output), "orpheus-status");
+        Thread reporter = new Thread(() -> report(output, volume), "orpheus-status");
         reporter.setDaemon(true);
         reporter.start();
 
@@ -81,17 +101,29 @@ public final class Player {
             }
         } finally {
             output.release();
+            volume.close();
         }
     }
 
-    private static void report(Output output) {
+    /** The only thread that writes once the player is ready. */
+    private static void report(Output output, VolumeKeeper volume) {
         Output.Status status = new Output.Status();
+        int epoch = 0;
         ByteBuffer message = buffer(Protocol.HEADER_SIZE + Protocol.STATUS_SIZE);
         try {
+            volume.repair();
             while (true) {
                 Thread.sleep(output.isWaking() ? WAKING_INTERVAL_MS : STATUS_INTERVAL_MS);
-                if (!output.sample(status)) {
+                boolean playing = output.sample(status);
+                volume.check(playing, System.nanoTime());
+                if (!playing) {
                     continue;
+                }
+                if (status.epoch != epoch) {
+                    // The laptop sends nothing to hear before it knows that the speaker is awake.
+                    epoch = status.epoch;
+                    volume.raise(System.nanoTime());
+                    output.sample(status); // that took a moment
                 }
                 message.clear();
                 message.putInt(Protocol.STATUS).putInt(Protocol.STATUS_SIZE);
@@ -113,6 +145,18 @@ public final class Player {
         message.putInt(Protocol.RATE).putInt(Protocol.CHANNELS).putInt(targetFrames);
         message.flip();
         writeFully(message);
+    }
+
+    private static void sendVolume(int what, int volume, int max) {
+        ByteBuffer message = buffer(Protocol.HEADER_SIZE + Protocol.VOLUME_SIZE);
+        message.putInt(Protocol.VOLUME).putInt(Protocol.VOLUME_SIZE);
+        message.putInt(what).putInt(volume).putInt(max);
+        message.flip();
+        try {
+            writeFully(message);
+        } catch (IOException e) {
+            Log.i(TAG, "volume not reported: " + e.getMessage());
+        }
     }
 
     /** Fills header and payload, growing the payload buffer if needed. */

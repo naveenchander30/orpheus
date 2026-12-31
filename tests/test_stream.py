@@ -286,6 +286,37 @@ def remembers_the_buffer(rig):
     yield "--latency comes first, and does not change what was remembered"
 
 
+def tells_about_the_volume(rig):
+    rig.wait(rig.sink, "the output")
+    t = rig.tablet
+    player = next(c for c in t.commands if c.startswith("exec:"))
+    assert "keep-volume" not in player, player
+    wav = os.path.join(rig.dir, "v.wav")
+    write_wav(wav, 1)
+
+    def play(*volume):
+        t.volume = volume
+        before = len(rig.log())
+        rig.play(wav).wait(15)
+        return [l for l in rig.log()[before:].splitlines() if "volume" in l]
+
+    said = play(1, 3, 16)
+    assert said == ["Fake Tab: turned its media volume up from 3 to 16"], said
+    said = play(4, 5, 16)
+    assert len(said) == 1 and "leaving its media volume at 5 of 16" in said[0], said
+    assert play(4, 5, 16) == [], "said the same thing twice"
+    yield "says once what happened to the tablet's volume"
+
+    rig.restart_daemon("--keep-volume")
+    rig.wait(rig.sink, "the output")
+    player = [c for c in t.commands if c.startswith("exec:")][-1]
+    assert "Player keep-volume" in player, player
+    said = play(6, 3, 16)
+    assert said == ["Fake Tab: its media volume is only at 3 of 16"], said
+    assert play(6, 12, 16) == []
+    yield "--keep-volume reaches the tablet, and then only a low volume is worth a line"
+
+
 def not_a_cable(rig):
     time.sleep(3)
     assert rig.sink() is None, "used a tablet that is not on a cable"
@@ -320,6 +351,7 @@ GROUPS = [
         (slow_speaker, {"warmup": 0.3}),
         (slow_speaker, {"warmup": 0.3, "props": {"priority.driver": 1}}),
         (remembers_the_buffer, {}),
+        (tells_about_the_volume, {}),
         (not_a_cable, {"connection": "SOCKET"}),
         (not_authorized_yet, {"state": "UNAUTHORIZED"}),
         (busy_while_connecting, {"preload": "slow_threads.so"}),

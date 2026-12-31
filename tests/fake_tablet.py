@@ -9,14 +9,16 @@ import threading
 import time
 
 FRAME = 8
-HELLO, START, DATA, STOP, READY, STATUS = 1, 2, 3, 4, 16, 17
+HELLO, START, DATA, STOP, READY, STATUS, VOLUME = 1, 2, 3, 4, 16, 17, 18
 MAGIC, VERSION = 0x4850524F, 2
 
 
 class FakeTablet:
-    def __init__(self, ppm=0.0, connection="USB", state="DEVICE", stderr_noise=b"", warmup=0.0):
+    def __init__(self, ppm=0.0, connection="USB", state="DEVICE", stderr_noise=b"", warmup=0.0,
+                 volume=None):
         self.rate = 48000 * (1 + ppm * 1e-6)
         self.warmup = warmup  # seconds a sleeping speaker needs to wake up
+        self.volume = volume  # (event, volume, max), said whenever the speaker starts
         self.connection, self.state, self.noise = connection, state, stderr_noise
         self.plugged = True
         self.audio = bytearray()      # everything received
@@ -179,6 +181,7 @@ class FakeTablet:
                 self.target = min(self.target + 480, 12000)
 
     def _report(self, conn):
+        told = 0
         while True:
             time.sleep(0.004 if self.started and not self.awake else 0.025)
             with self.lock:
@@ -191,6 +194,9 @@ class FakeTablet:
                 # Real mixers take audio in bursts, so report it that way.
                 message = struct.pack("<IIIIqII", STATUS, 24, self.epoch, self.target,
                                       int(self.played) // 480 * 480 - self.primed, 960, self.underruns)
+            if self.volume and self.epoch != told:  # before the laptop learns that it may start
+                message = struct.pack("<5I", VOLUME, 12, *self.volume) + message
+            told = self.epoch
             try:
                 conn.sendall(message)
             except OSError:

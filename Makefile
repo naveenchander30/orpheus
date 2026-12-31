@@ -38,12 +38,17 @@ uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/bin/orpheus $(DESTDIR)$(PREFIX)/share/orpheus/orpheus-player.jar \
 		$(DESTDIR)$(UNITS)/orpheus.service
 
+VOLUME_TEST := tests/VolumeTest.java $(addprefix android/src/dev/orpheus/,VolumeKeeper.java Protocol.java)
+
 # Silent: runs against a private PipeWire without a sound card.
 check: $(BUILD)/orpheus $(BUILD)/slow_threads.so
 	$(CC) -Wall -O2 -o $(BUILD)/test_clock tests/test_clock.c linux/src/clock.c -lm
 	$(BUILD)/test_clock
 	$(CC) -Wall -O2 -o $(BUILD)/test_memory tests/test_memory.c linux/src/memory.c
 	$(BUILD)/test_memory
+	mkdir -p $(BUILD)/volume
+	javac -d $(BUILD)/volume $(VOLUME_TEST)
+	java -cp $(BUILD)/volume dev.orpheus.VolumeTest
 	python3 tests/test_stream.py
 
 $(BUILD)/slow_threads.so: tests/slow_threads.c | $(BUILD)

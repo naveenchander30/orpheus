@@ -1,6 +1,9 @@
 package dev.orpheus;
 
 import android.annotation.SuppressLint;
+import android.content.AttributionSource;
+import android.content.Context;
+import android.content.ContextWrapper;
 import android.content.pm.ApplicationInfo;
 import android.os.Looper;
 import android.os.Process;
@@ -23,6 +26,8 @@ final class ShellApp {
     private static final String SHELL_PACKAGE = "com.android.shell";
 
     private ShellApp() {}
+
+    private static Object activityThread;
 
     static void prepare() throws ReflectiveOperationException, ErrnoException {
         // With "Rooted debugging" on, adb hands out root, which owns no package.
@@ -48,6 +53,34 @@ final class ShellApp {
         info.packageName = SHELL_PACKAGE;
         set(bindDataClass, bindData, "appInfo", info);
         set(threadClass, thread, "mBoundApplication", bindData);
+        activityThread = thread;
+    }
+
+    /** What system services want to see. They check the package name against the uid as well. */
+    static Context context() throws ReflectiveOperationException {
+        Object system =
+                activityThread.getClass().getDeclaredMethod("getSystemContext").invoke(activityThread);
+        return new ContextWrapper((Context) system) {
+            @Override
+            public String getPackageName() {
+                return SHELL_PACKAGE;
+            }
+
+            @Override
+            public String getOpPackageName() {
+                return SHELL_PACKAGE;
+            }
+
+            @Override
+            public AttributionSource getAttributionSource() {
+                return new AttributionSource.Builder(SHELL_UID).setPackageName(SHELL_PACKAGE).build();
+            }
+
+            @Override
+            public Context getApplicationContext() {
+                return this;
+            }
+        };
     }
 
     private static void set(Class<?> owner, Object target, String name, Object value)

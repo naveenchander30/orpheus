@@ -1,6 +1,7 @@
 package dev.orpheus;
 
 import android.media.AudioAttributes;
+import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
 import android.media.AudioTimestamp;
 import android.media.AudioTrack;
@@ -121,6 +122,12 @@ final class Output {
     /** Whether the speaker is about to start, which is worth looking at more often. */
     synchronized boolean isWaking() {
         return playing && !awake;
+    }
+
+    /** Whether nothing says that the sound goes elsewhere. */
+    synchronized boolean isOnSpeaker() {
+        AudioDeviceInfo device = track == null ? null : track.getRoutedDevice();
+        return device == null || device.getType() == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER;
     }
 
     /** Returns false while the speaker is not running. */
