@@ -484,6 +484,10 @@ static void handle_status(struct session *s, struct link *l,
 	/* Nothing can be said about the delay before the speaker is running. */
 	if (!l->started || status->epoch != l->epoch || status->played_frames == 0)
 		return;
+	/* Nor while dropping. The backlog that is still draining would count as
+	 * new delay, and dropping that as well empties the buffer. */
+	if (l->skip > 0)
+		return;
 	if (status->underruns != l->underruns) {
 		log_info("%s: %u gaps so far, buffer now %u ms", s->model,
 				status->underruns,

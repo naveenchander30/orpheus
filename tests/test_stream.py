@@ -213,6 +213,11 @@ def stall(rig):
     assert "catching up" in rig.log(), "did not notice the stall"
     assert recent < 100, f"still {recent:.0f} ms behind"
     yield f"after a 0.7 s USB stall the delay came back to {recent:.0f} ms"
+    # Dropping more than there was too much of would empty the buffer.
+    late = [g for g in rig.tablet.gap_times if g > rig.tablet.stall_until + 0.1]
+    lowest = min(f for t, f in rig.tablet.fills if t > rig.tablet.stall_until + 0.1) / 48
+    assert not late and lowest > 15, f"{len(late)} gaps afterwards, down to {lowest:.0f} ms"
+    yield f"without emptying the buffer again (never under {lowest:.0f} ms)"
 
 
 def slow_speaker(rig):
