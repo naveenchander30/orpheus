@@ -14,12 +14,13 @@ MAGIC, VERSION = 0x4850524F, 2
 
 
 class FakeTablet:
-    def __init__(self, ppm=0.0, connection="USB", state="DEVICE", stderr_noise=b"", warmup=0.0,
+    def __init__(self, ppm=0.0, connection="USB", state="DEVICE", old_adb=False, stderr_noise=b"", warmup=0.0,
                  volume=None):
         self.rate = 48000 * (1 + ppm * 1e-6)
         self.warmup = warmup  # seconds a sleeping speaker needs to wake up
         self.volume = volume  # (event, volume, max), said whenever the speaker starts
         self.connection, self.state, self.noise = connection, state, stderr_noise
+        self.old_adb = old_adb  # before version 35
         self.plugged = True
         self.audio = bytearray()      # everything received
         self.events = []              # (time, name)
@@ -53,6 +54,9 @@ class FakeTablet:
     def _list(self):
         if not self.plugged:
             return b""
+        if self.old_adb:
+            cable = "usb:3-1 " if self.connection == "USB" else ""
+            return f"FAKE123                {self.state.lower()} {cable}product:x model:Fake_Tab device:x transport_id:1\n".encode()
         return (
             f'device {{\n  serial: "FAKE123"\n  state: {self.state}\n  bus_address: "3-1"\n'
             f'  model: "Fake_Tab"\n  connection_type: {self.connection}\n'
@@ -103,7 +107,7 @@ class FakeTablet:
             while True:
                 request = self._read(conn, int(self._read(conn, 4), 16)).decode()
                 self.commands.append(request)
-                if request == "host:track-devices-proto-text":
+                if request == ("host:track-devices-l" if self.old_adb else "host:track-devices-proto-text"):
                     payload = self._list()
                     conn.sendall(b"OKAY" + b"%04x" % len(payload) + payload)
                     self.trackers.append(conn)

@@ -354,6 +354,8 @@ GROUPS = [
         (tells_about_the_volume, {}),
         (not_a_cable, {"connection": "SOCKET"}),
         (not_authorized_yet, {"state": "UNAUTHORIZED"}),
+        (not_a_cable, {"connection": "SOCKET", "old_adb": True}),
+        (not_authorized_yet, {"state": "UNAUTHORIZED", "old_adb": True}),
         (busy_while_connecting, {"preload": "slow_threads.so"}),
     ],
 ]

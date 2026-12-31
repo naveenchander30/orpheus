@@ -1,6 +1,7 @@
 #include "adb.h"
 
 #include <arpa/inet.h>
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
@@ -188,6 +189,26 @@ static bool field(const char *line, const char *name, char *out, size_t size)
 	return true;
 }
 
+/* `serial state usb:3-4 product:x model:y`, as older versions of adb list it.
+ * Only devices on a cable have the usb part. */
+static void parse_line(char *line, struct adb_device *d)
+{
+	char *save, *word = strtok_r(line, " \t", &save);
+
+	memset(d, 0, sizeof(*d));
+	snprintf(d->serial, sizeof(d->serial), "%s", word ? word : "");
+	word = strtok_r(NULL, " \t", &save);
+	snprintf(d->state, sizeof(d->state), "%s", word ? word : "");
+	for (char *c = d->state; *c; c++)
+		*c = toupper((unsigned char) *c);
+	while ((word = strtok_r(NULL, " \t", &save)) != NULL) {
+		if (strncmp(word, "usb:", 4) == 0)
+			d->usb = true;
+		else if (strncmp(word, "model:", 6) == 0)
+			snprintf(d->model, sizeof(d->model), "%s", word + 6);
+	}
+}
+
 int adb_parse_devices(const char *list, struct adb_device *out, int max)
 {
 	struct adb_device *d = NULL;
@@ -216,6 +237,10 @@ int adb_parse_devices(const char *list, struct adb_device *out, int max)
 			/* Wireless debugging and emulators are SOCKET. */
 			if (field(line, "connection_type", type, sizeof(type)))
 				d->usb = strcmp(type, "USB") == 0;
+		} else if (line[0] != '\0') {
+			if (count == max)
+				break;
+			parse_line(line, &out[count++]);
 		}
 	}
 	for (int i = 0; i < count; i++)
@@ -229,6 +254,9 @@ int adb_track_devices(void)
 {
 	int fd = open_request("host:track-devices-proto-text");
 
+	/* Before version 35, for example in Debian 13. */
+	if (fd < 0)
+		fd = open_request("host:track-devices-l");
 	/* From here on the socket is quiet until something is plugged in. */
 	if (fd >= 0)
 		set_receive_timeout(fd, 0);
@@ -260,7 +288,7 @@ int adb_list_devices(struct adb_device *out, int max)
 
 int adb_push(const char *serial, const char *local, const char *remote)
 {
-	char *argv[] = { "adb", "-s", (char *) serial, "push", "-q",
+	char *argv[] = { "adb", "-s", (char *) serial, "push",
 			(char *) local, (char *) remote, NULL };
 
 	return run(argv);
