@@ -1,0 +1,7 @@
+#!/bin/sh
+here=$(dirname "$(readlink -f "$0")")
+command -v adb > /dev/null || {
+	echo "Orpheus needs adb. Install android-tools (Fedora, Arch) or adb (Debian, Ubuntu)." >&2
+	exit 1
+}
+exec "$here/usr/bin/orpheus" --player "$here/usr/share/orpheus/orpheus-player.jar" "$@"

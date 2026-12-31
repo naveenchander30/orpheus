@@ -237,7 +237,8 @@ static void usage(FILE *out)
 		"  -p, --player FILE    tablet player (default " PLAYER_PATH ")\n"
 		"  -v, --verbose        log buffer and clock measurements\n"
 		"      --allow-network  also use emulators and wireless debugging\n"
-		"  -h, --help\n");
+		"  -h, --help\n"
+		"      --version\n");
 }
 
 int main(int argc, char *argv[])
@@ -249,6 +250,7 @@ int main(int argc, char *argv[])
 		{ "allow-network", no_argument, NULL, 'n' },
 		{ "keep-volume", no_argument, NULL, 'k' },
 		{ "help", no_argument, NULL, 'h' },
+		{ "version", no_argument, NULL, 'V' },
 		{ 0 },
 	};
 	struct app app = {
@@ -282,6 +284,9 @@ int main(int argc, char *argv[])
 			break;
 		case 'h':
 			usage(stdout);
+			return 0;
+		case 'V':
+			printf("orpheus " VERSION "\n");
 			return 0;
 		default:
 			usage(stderr);

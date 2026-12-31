@@ -1,10 +1,11 @@
+VERSION := 0.1.0
 PREFIX ?= $(HOME)/.local
 CFLAGS ?= -O2 -g
 BUILD := build
 
 DEPS := libpipewire-0.3
 WARN := -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers
-ALL_CFLAGS := -std=gnu17 $(WARN) $(CFLAGS) $(shell pkg-config --cflags $(DEPS)) \
+ALL_CFLAGS := -std=gnu17 -DVERSION='"$(VERSION)"' $(WARN) $(CFLAGS) $(shell pkg-config --cflags $(DEPS)) \
 	-DPLAYER_PATH='"$(PREFIX)/share/orpheus/orpheus-player.jar"'
 LIBS := $(shell pkg-config --libs $(DEPS)) -lm -pthread
 
@@ -26,7 +27,7 @@ $(PLAYER): $(wildcard android/src/dev/orpheus/*.java) android/build.sh | $(BUILD
 $(BUILD):
 	mkdir -p $@
 
-UNITS := $(HOME)/.config/systemd/user
+UNITS ?= $(HOME)/.config/systemd/user
 
 install: all
 	install -Dm755 $(BUILD)/orpheus $(DESTDIR)$(PREFIX)/bin/orpheus
@@ -57,4 +58,8 @@ $(BUILD)/slow_threads.so: tests/slow_threads.c | $(BUILD)
 clean:
 	rm -rf $(BUILD)
 
-.PHONY: all install uninstall check clean
+# Packages for a release, in dist/. See .github/workflows/release.yml.
+source deb rpm appimage:
+	./packaging/build.sh $@ $(VERSION)
+
+.PHONY: source deb rpm appimage all install uninstall check clean

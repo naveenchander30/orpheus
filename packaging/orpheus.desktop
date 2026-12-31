@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Orpheus
+Comment=Use an Android tablet or phone on a USB cable as a sound output
+Exec=orpheus
+Icon=orpheus
+Categories=AudioVideo;Audio;
+Terminal=true
