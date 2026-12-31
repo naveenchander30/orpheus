@@ -47,7 +47,9 @@ class Rig:
             f.write(WIREPLUMBER)
         bin_dir = os.path.join(self.dir, "bin")
         os.mkdir(bin_dir)
-        os.symlink("/bin/true", os.path.join(bin_dir, "adb"))  # `adb push`
+        with open(os.path.join(bin_dir, "adb"), "w") as f:  # `adb push`
+            f.write("#!/bin/sh\n")
+        os.chmod(os.path.join(bin_dir, "adb"), 0o755)
         self.env = {
             k: v for k, v in os.environ.items()
             if not k.startswith(("PIPEWIRE", "PULSE", "DBUS_SESSION"))
@@ -79,7 +81,8 @@ class Rig:
         return self.wait(lambda: self.tablet.greeted, "the tablet to be greeted") / 48
 
     def spawn(self, *cmd, env=None):
-        log = open(os.path.join(self.dir, os.path.basename(cmd[0]) + ".log"), "ab")
+        name = "orpheus" if cmd[0] == DAEMON else os.path.basename(cmd[0])
+        log = open(os.path.join(self.dir, name + ".log"), "ab")
         p = subprocess.Popen(cmd, env=self.env | (env or {}), stdout=log, stderr=log)
         self.procs.append(p)
         return p
