@@ -1,110 +1,183 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<img src="assets/icon.svg" width="72" height="72" alt="">
 
 # Orpheus
 
-Plug an Android tablet or phone into a Linux laptop and it becomes a sound output,
-like a USB speaker. Pick it in the normal sound settings. The audio travels over the
-USB cable only; tablets on Wi-Fi or Bluetooth are ignored.
+[![Latest release](https://img.shields.io/github/v/release/naveenchander30/orpheus)](https://github.com/naveenchander30/orpheus/releases/latest)
 
-Nothing gets installed on the tablet, and it does not need root. Phones work as
-well. Android 6 or newer; in use on a real phone with Android 16, and tried on
-emulated Android 6, 7.1, 9, 14 and 16.
+Use an Android phone or tablet as a USB speaker for your Linux laptop. Plug it in, and
+it shows up as an output in your normal sound settings.
+
+- **USB cable only.** No Wi-Fi, no Bluetooth, no network port.
+- **No app on the phone**, and no root.
+- **Clean stereo sound.** Uncompressed, 48 kHz, 32 bit.
+- **In sync with video.** The delay is about 100 to 150 ms, and players make up for it.
+
+[Install](#install) · [Set up the phone](#set-up-the-phone) ·
+[Troubleshooting](#troubleshooting) · [Options](#options) ·
+[How it works](#how-it-works) · [Build it yourself](#build-it-yourself)
+
+## What you need
+
+- A 64 bit Intel or AMD computer with **PipeWire 1.4 or newer**. Check with
+  `pipewire --version`. Ubuntu 24.04 and Debian 12 are too old.
+- A phone or tablet with **Android 6 or newer**.
+- A USB cable that carries data. Some only charge.
 
 ## Install
 
-Get the file for your system from the
-[latest release](https://github.com/naveenchander30/orpheus/releases/latest). They are
-for 64 bit Intel and AMD, and need PipeWire 1.4 or newer.
+### Fedora 43 and newer
 
-| System | Install |
-|---|---|
-| Fedora 43 and newer | `sudo dnf install ./orpheus-*.rpm` |
-| Debian 13, Ubuntu 25.10 and newer | `sudo apt install ./orpheus_*.deb` |
-| Others | the AppImage, see below |
+```sh
+sudo dnf install https://github.com/naveenchander30/orpheus/releases/download/v0.1.0/orpheus-0.1.0-1.x86_64.rpm
+```
 
-Then switch it on for your user. It starts by itself from then on:
+### Debian 13, Ubuntu 25.10 and newer
+
+```sh
+curl -fLO https://github.com/naveenchander30/orpheus/releases/download/v0.1.0/orpheus_0.1.0_amd64.deb
+sudo apt install ./orpheus_0.1.0_amd64.deb
+```
+
+### Switch it on
+
+After installing the rpm or deb, run this once, as your normal user. Orpheus then
+starts by itself every time you log in:
 
 ```sh
 systemctl --user daemon-reload
 systemctl --user enable --now orpheus
 ```
 
-**AppImage:** install `adb` from your distribution (often called android-tools), make
-the file executable and run it in a terminal. It works for as long as it runs.
+### Other distributions: AppImage
 
-Ubuntu 24.04 and Debian 12 have an older PipeWire, so Orpheus does not run there.
+Install `adb` first. The package is called `android-tools` on Arch and Fedora, and
+`adb` on Debian and Ubuntu. Then:
 
-## Set up the tablet
+```sh
+curl -fLO https://github.com/naveenchander30/orpheus/releases/download/v0.1.0/Orpheus-0.1.0-x86_64.AppImage
+chmod +x Orpheus-0.1.0-x86_64.AppImage
+./Orpheus-0.1.0-x86_64.AppImage
+```
 
-Orpheus reaches the tablet through adb, Android's own tool for USB debugging. The
-packages install it. On the tablet, once:
+It works for as long as it runs. Press Ctrl+C to stop it.
 
-1. Settings, About tablet: tap **Build number** seven times.
-2. Settings, System, Developer options: turn on **USB debugging**.
-3. Plug it into the laptop, unlock it, and allow debugging for this computer
-   (tick "Always allow").
+All files, with the source code and checksums, are on the
+[release page](https://github.com/naveenchander30/orpheus/releases/latest).
 
-Then choose "<tablet> (USB)" in the sound settings. If it is not there,
-`orpheus status` says whether the tablet is seen.
+## Set up the phone
 
-The laptop's volume slider sets the loudness, and 100 % is as loud as the tablet
-can get. For that, Orpheus turns the tablet's media volume all the way up while
-it plays.
+Once per phone or tablet:
+
+1. Open Settings, About phone, and tap **Build number** seven times.
+2. Open Settings, System, Developer options, and turn on **USB debugging**. Some
+   phones keep these menus in another place.
+3. Plug the phone into the laptop and unlock it. When it asks whether to allow USB
+   debugging, tick **Always allow from this computer** and accept.
+
+Now pick your phone, for example **"A142 (USB)"**, in the sound settings. From then on,
+plugging it in is enough.
+
+Set the loudness with the laptop's volume slider. Orpheus turns the phone's own media
+volume all the way up while it plays and puts it back afterwards, so
+**start with the slider low**.
+
+## Troubleshooting
+
+Start with `orpheus status`. With the AppImage, add `status` after its file name.
+
+| Problem | What to do |
+|---|---|
+| The phone is not listed | Check that USB debugging is on, and try another cable or port. |
+| It says "unlock the screen and allow USB debugging" | Unlock the phone and accept the question. If none appears, unplug the phone and plug it in again. |
+| It says "ready", but there is no output | See if Orpheus runs: `systemctl --user status orpheus` |
+| Very quiet | Turn up the laptop's slider, then the phone's media volume. If you changed the volume on the phone, Orpheus leaves it alone until you plug it in again. |
+| Short gaps in the sound | Wait a moment. Orpheus adds a little delay after each gap and remembers it for that phone. |
+| Too much delay in games | Try a [smaller buffer](#options). |
+
+The log says more: `journalctl --user -u orpheus -f`. If you are stuck,
+[open an issue](https://github.com/naveenchander30/orpheus/issues) with the log and the
+name of your phone.
+
+## Options
+
+| Option | What it does |
+|---|---|
+| `--latency MS` | Buffer to start with, from 10 to 250 ms. Normally 50, or what the phone needed last time. Try 25 for less delay. |
+| `--keep-volume` | Never touch the phone's volume. |
+| `--verbose` | Write measurements to the log. |
+| `--allow-network` | Also use emulators and wireless debugging. Off unless you ask for it. |
+
+To use one all the time, run `systemctl --user edit orpheus` and add:
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/usr/bin/orpheus --latency 25
+```
+
+Then run `systemctl --user restart orpheus`. If you built Orpheus yourself, the path is
+`%h/.local/bin/orpheus`.
 
 ## Good to know
 
-- **The tablet's volume** is put back 5 seconds after the music stops, and at once
-  when you unplug it or stop Orpheus. If something goes wrong on the way, the
-  next connection puts it back. Only the media volume of the tablet's own speaker
-  is touched, never ringtones or alarms, and never the volume of headphones or
-  Bluetooth. If those are in use when the music starts, nothing is changed.
-  While the laptop plays, media from the tablet itself is loud too.
-- If you change the volume on the tablet while the laptop plays, it stays as you
-  set it, until you plug the tablet in again. To always leave it alone, add
-  `--keep-volume` (see below for how). Then turn the tablet up by hand.
-- **Delay** is about 100 to 150 ms: the 50 ms buffer plus the tablet's own output.
-  Orpheus reports it to PipeWire, so video players stay in sync. Games will feel
-  it. For less, add `--latency 25`.
-- The buffer grows by 10 ms after each gap, so a busy laptop costs delay rather
-  than dropouts. Orpheus remembers what each tablet needed (in
-  `~/.local/state/orpheus`) and starts there next time. After two hours without a
-  gap, the next start tries 10 ms less. With `--latency` it always starts with
-  the buffer you ask for.
-- To add an option, run `systemctl --user edit orpheus` and put these lines there:
-  ```ini
-  [Service]
-  ExecStart=
-  ExecStart=/usr/bin/orpheus --latency 25
-  ```
-  If you built it yourself, the path is `%h/.local/bin/orpheus`.
-- After unplugging, the output stays for 3 seconds in case the cable only
-  wiggled. Then the music moves to your next output, usually the laptop speakers.
-- Logs: `journalctl --user -u orpheus -f`. Add `--verbose` for measurements.
+**Volume on the phone**
+
+- It is put back 5 seconds after the sound stops, and at once when you unplug the phone
+  or stop Orpheus. If that fails, the next connection puts it back.
+- Only the media volume of the phone's own speaker is changed, never ringtones, alarms,
+  headphones or Bluetooth.
+- While the laptop plays, media from the phone itself is loud too.
+
+**Delay**
+
+- After each gap the buffer grows by 10 ms. After two hours without one, the next start
+  tries 10 ms less.
+- What each phone needs is kept in `~/.local/state/orpheus`.
+
+**Unplugging**
+
+- The output stays for 3 seconds in case the cable only wiggled. Then the sound moves to
+  your next output, usually the laptop's speakers.
+
+**Tested on**
+
+- A real Nothing A142 with Android 16, and emulated Android 6, 7.1, 9, 14 and 16. Other
+  devices should work. Reports are welcome.
+
+## Uninstall
+
+```sh
+systemctl --user disable --now orpheus
+sudo dnf remove orpheus    # Fedora
+sudo apt remove orpheus    # Debian, Ubuntu
+```
+
+For the AppImage, delete the file. You can turn USB debugging off again on the phone.
 
 ## How it works
 
 ```
-apps -> PipeWire sink "<tablet> (USB)" -> orpheus -> adb over USB -> player -> speaker
-                     ^                                                  |
-                     +------------ speed follows the tablet ------------+
+apps -> PipeWire output "<phone> (USB)" -> orpheus -> adb over USB -> player -> speaker
+                      ^                                                 |
+                      +------------ speed follows the phone ------------+
 ```
 
-The laptop side (`linux/`) is a small C program. It watches adb for tablets on a
-cable, copies a small player to `/data/local/tmp` and starts it with
-`app_process`, the way scrcpy does. Audio goes in through the player's standard
-input and playback positions come back through its standard output, so no port is
-opened on either device.
+**On the laptop** (`linux/`), a small C program watches adb, Android's tool for USB
+debugging, for devices on a cable. It copies a small player to `/data/local/tmp` and
+starts it with `app_process`, the way scrcpy does. Audio goes in through the player's
+standard input and playback positions come back through its standard output, so no port
+is opened on either device.
 
-A sleeping speaker needs up to 0.3 seconds to wake up. The player wakes it with
-silence, and the sink lets the music start only when the speaker runs. So nothing
-is cut off at the start, and no delay piles up.
+**On the phone** (`android/`), the player is plain Java around `AudioTrack` in low latency
+mode. The format of the data is in [`linux/src/proto.h`](linux/src/proto.h).
 
-The two devices have separate clocks that drift apart. Instead of resampling,
-the sink drives PipeWire's graph at the speed at which the tablet really plays,
-so samples arrive unchanged: 32 bit float, 48 kHz, stereo.
+**Keeping time.** The two devices have separate clocks that drift apart. Instead of
+resampling, Orpheus runs PipeWire at the speed at which the phone really plays. The
+samples arrive unchanged, as 32 bit float stereo.
 
-The tablet side (`android/`) is plain Java around `AudioTrack` in low latency
-mode. The wire format is in `linux/src/proto.h`.
+**Starting cleanly.** A sleeping speaker needs up to 0.3 seconds to wake up. The player
+wakes it with silence, and the music starts only when the speaker runs, so the beginning
+is not cut off.
 
 ## Build it yourself
 
@@ -112,26 +185,25 @@ On Fedora:
 
 ```sh
 sudo dnf install android-tools pipewire-devel gcc make unzip java-latest-openjdk-devel
+git clone https://github.com/naveenchander30/orpheus
+cd orpheus
 make install
 systemctl --user daemon-reload
 systemctl --user enable --now orpheus
 ```
 
-This installs into `~/.local`, and `make uninstall` removes it. The first build
-downloads Google's Android build tools, about 125 MB. `make deb`, `make rpm` and
-`make appimage` build the packages. A tag such as `v0.1.0` makes GitHub build, test and
-publish them.
+This installs into `~/.local`, and `make uninstall` removes it. The first build downloads
+Google's Android build tools, about 125 MB.
 
-## Tests
+`make check` runs the tests in about a minute, without a sound. They use a private
+PipeWire and a simulated phone, and cover bit exact audio, volume, clock drift, slow
+speakers, USB stalls, unplugging and authorisation. They depend on real timing, so on a
+very busy computer the bit exact test can fail. Try again when it is less busy.
 
-`make check` is silent. It runs the real program against a private PipeWire with
-no sound card and a simulated tablet, and covers bit exact audio, volume, clock
-drift, slow speakers, USB stalls, unplugging and authorisation. The rules for the
-tablet's volume are tested apart from Android. It takes about a minute.
-The timing is real, so on an overloaded laptop PipeWire itself can lose a cycle
-and fail the bit exact check. Try again when it is less busy.
+`make source`, `make deb`, `make rpm` and `make appimage` build the release files. Pushing
+a tag such as `v0.1.0` makes GitHub build, test and publish them.
 
 ## License
 
-[Apache License 2.0](LICENSE), copyright 2026 naveenchander30. The way the player
-starts without being an app follows [scrcpy](https://github.com/Genymobile/scrcpy).
+[Apache License 2.0](LICENSE). The way the player starts without being an app follows
+[scrcpy](https://github.com/Genymobile/scrcpy).
