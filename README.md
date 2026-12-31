@@ -8,7 +8,7 @@ USB cable only; tablets on Wi-Fi or Bluetooth are ignored.
 
 Nothing gets installed on the tablet, and it does not need root. Phones work as
 well. Android 6 or newer; in use on a real phone with Android 16, and tried on
-emulated Android 7.1, 9, 14 and 16.
+emulated Android 6, 7.1, 9, 14 and 16.
 
 ## Set up
 
