@@ -1,11 +1,14 @@
-<img src="assets/icon.svg" width="72" height="72" alt="">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+  <img src="assets/logo-light.svg" height="80" alt="Orpheus">
+</picture>
 
-# Orpheus
+# Use your Android phone as a USB speaker for Linux
 
 [![Latest release](https://img.shields.io/github/v/release/naveenchander30/orpheus)](https://github.com/naveenchander30/orpheus/releases/latest)
 
-Use an Android phone or tablet as a USB speaker for your Linux laptop. Plug it in, and
-it shows up as an output in your normal sound settings.
+Plug an Android phone or tablet into your Linux laptop, and Orpheus adds it as an output
+in your normal sound settings.
 
 - **USB cable only.** No Wi-Fi, no Bluetooth, no network port.
 - **No app on the phone**, and no root.
