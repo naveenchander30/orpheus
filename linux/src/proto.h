@@ -8,7 +8,7 @@
 #include <stdint.h>
 
 #define ORPHEUS_MAGIC		0x4850524fu	/* "ORPH" */
-#define ORPHEUS_VERSION		1
+#define ORPHEUS_VERSION		2
 
 #define ORPHEUS_RATE		48000
 #define ORPHEUS_CHANNELS	2
@@ -41,7 +41,8 @@ struct orpheus_hello {
 struct orpheus_status {
 	uint32_t epoch;			/* from the last START */
 	uint32_t target_frames;		/* raised by the tablet after an underrun */
-	uint64_t played_frames;		/* taken by the mixer since START */
+	int64_t played_frames;		/* taken by the mixer since START, below 0
+					 * while the player's own silence plays */
 	uint32_t output_frames;		/* delay from the mixer to the speaker */
 	uint32_t underruns;		/* since START */
 };

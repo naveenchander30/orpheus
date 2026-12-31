@@ -39,10 +39,13 @@
 #define READY_TIMEOUT_MS	10000
 #define SEND_TIMEOUT_S	2
 #define RETRY_MAX_S	30
+/* A sleeping speaker needs up to 0.3 s. Do not let the apps hang for ever. */
+#define WAKE_TIMEOUT_NS	(1 * SPA_NSEC_PER_SEC)
+#define WAKE_CHECK_NS	(2 * SPA_NSEC_PER_MSEC)
 /* Beyond this much delay, catch up by dropping instead of speeding up. */
 #define EXCESS_FRAMES	(ORPHEUS_RATE / 10)
-/* Waking a speaker takes a while and leaves a backlog. Right after the start or
- * another skip, one more goes unnoticed, so be strict then instead of late. */
+/* The reading that shows a delay is often taken while it still grows. Right after
+ * a skip one more goes unnoticed, so be strict then instead of late. */
 #define SETTLE_WINDOWS	4
 #define SETTLE_FRAMES	(ORPHEUS_RATE / 33)
 
@@ -73,6 +76,7 @@ struct session {
 	atomic_bool streaming;
 	atomic_bool connected;
 	atomic_uint epoch;		/* bumped each time playback starts */
+	_Atomic uint64_t wait_until;	/* for the speaker, 0 when it is awake */
 	_Atomic double speed;
 	_Atomic uint64_t last_cycle;	/* when the ring was last filled */
 	atomic_uint cycle_frames;
@@ -125,6 +129,13 @@ static void on_tick(void *data, uint64_t expirations)
 
 	if (!atomic_load(&s->streaming))
 		return;
+	/* Everything that plays into this sink stands still until the speaker is
+	 * awake. That way nothing is lost and nothing piles up. */
+	if (now < atomic_load(&s->wait_until) && atomic_load(&s->connected)) {
+		s->next_time = now + WAKE_CHECK_NS;
+		set_timer(s, s->next_time);
+		return;
+	}
 	if (pos != NULL && pos->clock.target_rate.denom != 0) {
 		duration = pos->clock.target_duration;
 		rate = pos->clock.target_rate.denom;
@@ -229,6 +240,7 @@ static void on_state_changed(void *data, enum pw_stream_state old,
 
 	switch (state) {
 	case PW_STREAM_STATE_STREAMING:
+		atomic_store(&s->wait_until, now_ns() + WAKE_TIMEOUT_NS);
 		atomic_fetch_add(&s->epoch, 1);
 		atomic_store(&s->streaming, true);
 		pw_loop_invoke(s->data_loop, do_start,
@@ -284,6 +296,8 @@ static int sink_create(struct session *s)
 	const struct spa_pod *params[1];
 	struct pw_properties *props;
 	char name[160];
+	uint32_t quantum = s->config.latency_ms >= 45 ? 512 :
+			s->config.latency_ms >= 25 ? 256 : 128;
 	int res;
 
 	/* The name must not change between connections: it is how the desktop
@@ -304,9 +318,8 @@ static int sink_create(struct session *s)
 			NULL);
 	pw_properties_setf(props, PW_KEY_NODE_DESCRIPTION, "%s (USB)", s->model);
 	/* Ask for about a quarter of the buffer at a time. */
-	pw_properties_setf(props, PW_KEY_NODE_LATENCY, "%u/%u",
-			s->config.latency_ms >= 45 ? 512 :
-			s->config.latency_ms >= 25 ? 256 : 128, ORPHEUS_RATE);
+	pw_properties_setf(props, PW_KEY_NODE_LATENCY, "%u/%u", quantum, ORPHEUS_RATE);
+	atomic_store(&s->cycle_frames, quantum);
 
 	s->stream = pw_stream_new(s->config.core, "Orpheus", props);
 	if (s->stream == NULL)
@@ -391,10 +404,11 @@ static int do_latency(struct spa_loop *loop, bool async, uint32_t seq,
 struct link {
 	int fd;
 	bool started;
+	bool awake;		/* the speaker is running, so audio may follow */
 	uint32_t epoch;
 	uint64_t sent;		/* frames since START */
 	uint32_t skip;		/* frames to drop */
-	uint32_t settling;	/* measurements left until the start is over */
+	uint32_t settling;	/* measurements left until a skip is over */
 	uint32_t underruns;
 	uint64_t slowest_send;	/* from the ring to adb, for the log */
 	struct orpheus_clock clock;
@@ -435,18 +449,22 @@ static int send_audio(struct session *s, struct link *l)
 		memcpy(l->out.payload, &epoch, sizeof(epoch));
 		if (send_message(l, ORPHEUS_MSG_START, sizeof(epoch)) < 0)
 			return -1;
+		atomic_store(&s->wait_until, now_ns() + WAKE_TIMEOUT_NS);
 		l->started = true;
+		l->awake = false;
 		l->epoch = epoch;
 		l->sent = 0;
 		l->skip = 0;
-		l->settling = SETTLE_WINDOWS;
+		l->settling = 0;
 		l->underruns = 0;
 		orpheus_clock_reset(&l->clock, true);
 		atomic_store(&s->speed, l->clock.speed);
 	}
 
 	while ((filled = spa_ringbuffer_get_read_index(&s->ring, &index)) > 0) {
-		bool drop = !l->started || l->skip > 0;
+		/* Audio only arrives before the speaker is awake when another
+		 * device drives the graph. Playing it late would stay late. */
+		bool drop = !l->started || !l->awake || l->skip > 0;
 
 		size = SPA_MIN((uint32_t) filled, SEND_SIZE);
 		if (l->skip > 0)
@@ -474,20 +492,46 @@ static int send_audio(struct session *s, struct link *l)
 	return 0;
 }
 
-static void handle_status(struct session *s, struct link *l,
+/* The first status after START means that the speaker is awake. It is playing the
+ * silence that the player filled its buffer with. Add what is missing, so that
+ * the music starts with the buffer at its target. */
+static int start_audio(struct session *s, struct link *l, double missing)
+{
+	uint32_t left = (uint32_t) missing, frames;
+
+	memset(l->out.payload, 0, sizeof(l->out.payload));
+	for (; left > 0; left -= frames) {
+		frames = SPA_MIN(left, SEND_SIZE / ORPHEUS_FRAME_SIZE);
+		if (send_message(l, ORPHEUS_MSG_DATA, frames * ORPHEUS_FRAME_SIZE) < 0)
+			return -1;
+		l->sent += frames;
+	}
+	l->awake = true;
+	atomic_store(&s->wait_until, 0);
+	return 0;
+}
+
+static int handle_status(struct session *s, struct link *l,
 		const struct orpheus_status *status)
 {
 	uint64_t now = now_ns(), last = atomic_load(&s->last_cycle), latency;
 	uint32_t index;
 	double fill, since, target, excess;
 
-	/* Nothing can be said about the delay before the speaker is running. */
-	if (!l->started || status->epoch != l->epoch || status->played_frames == 0)
-		return;
-	/* Nor while dropping. The backlog that is still draining would count as
-	 * new delay, and dropping that as well empties the buffer. */
+	if (!l->started || status->epoch != l->epoch)
+		return 0;
+	/* The tablet wants its buffer full, and one step is always on its way. */
+	target = (double) status->target_frames + atomic_load(&s->cycle_frames);
+	if (!l->awake) {
+		/* Too much is possible as well, if the tablet has a larger
+		 * buffer than it was asked for. Let that play out first. */
+		excess = (double) l->sent - (double) status->played_frames - target;
+		return excess > 0 ? 0 : start_audio(s, l, -excess);
+	}
+	/* Do not measure while dropping. The backlog that is still draining would
+	 * count as new delay, and dropping that as well empties the buffer. */
 	if (l->skip > 0)
-		return;
+		return 0;
 	if (status->underruns != l->underruns) {
 		log_info("%s: %u gaps so far, buffer now %u ms", s->model,
 				status->underruns,
@@ -503,11 +547,8 @@ static void handle_status(struct session *s, struct link *l,
 		SPA_MAX(spa_ringbuffer_get_read_index(&s->ring, &index), 0) /
 			(double) ORPHEUS_FRAME_SIZE;
 
-	/* The tablet wants its buffer full, and one step is always on its way. */
-	target = (double) status->target_frames + atomic_load(&s->cycle_frames);
-
 	if (!orpheus_clock_update(&l->clock, now, fill, target, ORPHEUS_RATE))
-		return;
+		return 0;
 	atomic_store(&s->speed, l->clock.speed);
 	log_debug("%s: fill %.1f ms, target %.1f ms, speed %+.0f ppm, output %.1f ms, "
 			"longest cycle %.1f ms, slowest send %.1f ms",
@@ -528,11 +569,12 @@ static void handle_status(struct session *s, struct link *l,
 		orpheus_clock_reset(&l->clock, true);
 		log_info("%s: %u ms behind, catching up", s->model,
 				l->skip * 1000 / ORPHEUS_RATE);
-		return;
+		return 0;
 	}
 	latency = (uint64_t) ((SPA_MAX(l->clock.fill, 0.0) + status->output_frames) *
 			SPA_NSEC_PER_SEC / ORPHEUS_RATE);
 	pw_loop_invoke(s->config.loop, do_latency, 0, &latency, sizeof(latency), false, s);
+	return 0;
 }
 
 /* Read what the player sent. Returns -1 when the connection is gone. */
@@ -559,7 +601,8 @@ static int receive(struct session *s, struct link *l)
 			break;
 		if (header.type == ORPHEUS_MSG_STATUS && header.length >= sizeof(status)) {
 			memcpy(&status, l->in + used + sizeof(header), sizeof(status));
-			handle_status(s, l, &status);
+			if (handle_status(s, l, &status) < 0)
+				return -1;
 		}
 		used += sizeof(header) + header.length;
 	}

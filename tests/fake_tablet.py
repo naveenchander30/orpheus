@@ -10,7 +10,7 @@ import time
 
 FRAME = 8
 HELLO, START, DATA, STOP, READY, STATUS = 1, 2, 3, 4, 16, 17
-MAGIC = 0x4850524F
+MAGIC, VERSION = 0x4850524F, 2
 
 
 class FakeTablet:
@@ -123,11 +123,11 @@ class FakeTablet:
     def _play(self, conn):
         kind, length = struct.unpack("<II", self._read(conn, 8))
         magic, version, rate, channels, target = struct.unpack("<5I", self._read(conn, length))
-        assert (kind, magic, version, rate, channels) == (HELLO, MAGIC, 1, 48000, 2)
-        conn.sendall(struct.pack("<II5I", READY, 20, MAGIC, 1, rate, channels, target))
+        assert (kind, magic, version, rate, channels) == (HELLO, MAGIC, VERSION, 48000, 2)
+        conn.sendall(struct.pack("<II5I", READY, 20, MAGIC, VERSION, rate, channels, target))
         self.target = target
         self.written = self.played = 0.0
-        self.running = self.started = False
+        self.running = self.started = self.awake = self.heard = False
         self.epoch = 0
         self.last_data = 0.0
         threading.Thread(target=self._report, args=(conn,), daemon=True).start()
@@ -141,24 +141,30 @@ class FakeTablet:
                 self._advance(now)
                 if kind == START:
                     self.epoch, = struct.unpack("<I", payload)
-                    self.written = self.played = 0.0
-                    self.epoch_start = now
-                    self.started, self.running = True, False
+                    # A full buffer of silence, so that the speaker starts.
+                    self.written = self.primed = self.target
+                    self.played = 0.0
+                    self.wakes_at = now + self.warmup
+                    self.started = True
+                    self.running = self.awake = self.heard = False
                     self.events.append((now, "start"))
                 elif kind == DATA:
-                    if self.running and now - self.last_data > 0.03:
+                    if self.heard and now - self.last_data > 0.03:
                         self.gaps.append((now, (now - self.last_data) * 1000))
                     self.last_data = now
                     self.audio += payload
                     self.written += length // FRAME
-                    if (not self.running and self.written - self.played >= self.target
-                            and now - self.epoch_start >= self.warmup):
+                    self.heard = True
+                    if self.awake and not self.running:
                         self.running, self.clock = True, now
                 elif kind == STOP:
                     self.started = self.running = False
                     self.events.append((now, "stop"))
 
     def _advance(self, now):
+        if self.started and not self.awake and now >= self.wakes_at:
+            self.awake = self.running = True
+            self.clock = self.wakes_at
         if not self.running:
             return
         self.played += (now - self.clock) * self.rate
@@ -166,24 +172,24 @@ class FakeTablet:
         if self.played >= self.written:
             self.played = self.written
             self.running = False
-            self.underruns += 1
-            self.gap_times.append(now)
-            if now - self.epoch_start > 0.5:  # as Output.java does
+            if self.heard:  # as Output.java does
+                self.underruns += 1
+                self.gap_times.append(now)
                 self.target = min(self.target + 480, 12000)
 
     def _report(self, conn):
         while True:
-            time.sleep(0.025)
+            time.sleep(0.004 if self.started and not self.awake else 0.025)
             with self.lock:
                 now = time.monotonic()
                 self._advance(now)
-                if not self.started:
+                if not self.started or not self.awake:
                     continue
                 if self.running:
                     self.fills.append((now, self.written - self.played))
                 # Real mixers take audio in bursts, so report it that way.
-                message = struct.pack("<IIIIQII", STATUS, 24, self.epoch, self.target,
-                                      int(self.played) // 480 * 480, 960, self.underruns)
+                message = struct.pack("<IIIIqII", STATUS, 24, self.epoch, self.target,
+                                      int(self.played) // 480 * 480 - self.primed, 960, self.underruns)
             try:
                 conn.sendall(message)
             except OSError:

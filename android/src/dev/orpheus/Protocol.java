@@ -3,7 +3,7 @@ package dev.orpheus;
 /** Wire format shared with linux/src/proto.h. All integers are little endian. */
 final class Protocol {
     static final int MAGIC = 0x4850524f; // "ORPH"
-    static final int VERSION = 1;
+    static final int VERSION = 2;
 
     static final int RATE = 48000;
     static final int CHANNELS = 2;

@@ -12,18 +12,21 @@ import java.nio.ByteBuffer;
 final class Output {
     private static final int MAX_BUFFER_FRAMES = Protocol.RATE / 4;
     private static final int GROW_FRAMES = Protocol.RATE / 100;
-    private static final long SETTLE_NANOS = 500_000_000L;
 
     private final AudioTimestamp timestamp = new AudioTimestamp();
+    private final ByteBuffer silence =
+            ByteBuffer.allocateDirect(MAX_BUFFER_FRAMES * Protocol.FRAME_SIZE);
 
     private AudioTrack track;
     private int targetFrames;
 
     private boolean playing;
     private int epoch;
-    private long startedAt;
+    private boolean awake; // the speaker has started
+    private boolean heard; // the laptop has sent something
     private long playedBefore; // by earlier tracks in this epoch
     private long writtenToTrack;
+    private long primed; // silence that this track started with
     private int underrunsAtStart;
     private int underrunsSeen;
 
@@ -35,7 +38,7 @@ final class Output {
     static final class Status {
         int epoch;
         int targetFrames;
-        long playedFrames;
+        long playedFrames; // negative while the silence before the music is playing
         int outputFrames;
         int underruns;
     }
@@ -55,11 +58,20 @@ final class Output {
 
     private void begin() {
         applyBufferSize();
+        awake = false;
+        heard = false;
         writtenToTrack = 0;
-        underrunsAtStart = underrunCount();
         underrunsSeen = 0;
-        startedAt = System.nanoTime();
         track.play();
+        // A track only starts once its buffer is full, and then a sleeping speaker takes a while
+        // to wake up. Let that happen to silence, so that the laptop can wait with the music.
+        primed = 0;
+        int written;
+        do {
+            silence.clear();
+            written = track.write(silence, silence.capacity(), AudioTrack.WRITE_NON_BLOCKING);
+            primed += Math.max(written, 0) / Protocol.FRAME_SIZE;
+        } while (written > 0);
     }
 
     /** Blocks until the frames are in the track, which is what paces the reader. */
@@ -71,6 +83,11 @@ final class Output {
                     return;
                 }
                 current = track;
+                if (!heard) {
+                    // Nobody hears it when the silence before the music has a gap.
+                    heard = true;
+                    underrunsAtStart = underrunCount();
+                }
             }
             int written = current.write(frames, frames.remaining(), AudioTrack.WRITE_BLOCKING);
             if (written == AudioTrack.ERROR_DEAD_OBJECT) {
@@ -101,20 +118,28 @@ final class Output {
         }
     }
 
-    /** Returns false while nothing is playing. */
+    /** Whether the speaker is about to start, which is worth looking at more often. */
+    synchronized boolean isWaking() {
+        return playing && !awake;
+    }
+
+    /** Returns false while the speaker is not running. */
     synchronized boolean sample(Status status) {
         if (!playing) {
             return false;
         }
         // The counter is an unsigned 32 bit value: 24 hours at 48 kHz.
         long head = track.getPlaybackHeadPosition() & 0xffffffffL;
+        if (head == 0) {
+            return false;
+        }
+        awake = true;
         long now = System.nanoTime();
 
-        int underruns = underrunCount() - underrunsAtStart;
+        int underruns = heard ? underrunCount() - underrunsAtStart : 0;
         if (underruns > underrunsSeen) {
             underrunsSeen = underruns;
-            // The buffer starts out empty, so the first moments do not count.
-            if (now - startedAt > SETTLE_NANOS && targetFrames < MAX_BUFFER_FRAMES) {
+            if (targetFrames < MAX_BUFFER_FRAMES) {
                 targetFrames = Math.min(targetFrames + GROW_FRAMES, MAX_BUFFER_FRAMES);
                 applyBufferSize();
             }
@@ -122,7 +147,7 @@ final class Output {
 
         status.epoch = epoch;
         status.targetFrames = targetFrames;
-        status.playedFrames = playedBefore + head;
+        status.playedFrames = playedBefore + head - primed;
         status.outputFrames = 0;
         status.underruns = underruns;
         if (track.getTimestamp(timestamp)) {

@@ -22,6 +22,7 @@ public final class Player {
     private static final String TAG = "Orpheus";
     private static final int MAX_PAYLOAD = 1 << 20;
     private static final long STATUS_INTERVAL_MS = 25;
+    private static final long WAKING_INTERVAL_MS = 4;
 
     private Player() {}
 
@@ -88,7 +89,7 @@ public final class Player {
         ByteBuffer message = buffer(Protocol.HEADER_SIZE + Protocol.STATUS_SIZE);
         try {
             while (true) {
-                Thread.sleep(STATUS_INTERVAL_MS);
+                Thread.sleep(output.isWaking() ? WAKING_INTERVAL_MS : STATUS_INTERVAL_MS);
                 if (!output.sample(status)) {
                     continue;
                 }

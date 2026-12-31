@@ -39,6 +39,7 @@ class Rig:
         self.name = name
         self.dir = tempfile.mkdtemp(prefix="orpheus-", dir=os.environ["XDG_RUNTIME_DIR"])
         self.procs = []
+        self.drives = not props  # the sink is the clock, unless a test says otherwise
         self.tablet = FakeTablet(**tablet)
         wp = os.path.join(self.dir, "conf/wireplumber/wireplumber.conf.d")
         os.makedirs(wp)
@@ -127,6 +128,19 @@ def fills_ms(tablet, after):
     return [f * 1000 / 48000 for t, f in tablet.fills if t - first > after]
 
 
+def check_exact(tablet, data):
+    """A player that is late leaves silence, which is not ours to fix. Noise has no
+    silent frames, so whatever remains without them must be the file."""
+    silence, audio = bytes(FRAME), tablet.audio
+    frames = (audio[i:i + FRAME] for i in range(0, len(audio), FRAME))
+    heard = b"".join(f for f in frames if f != silence)
+    if heard != data:
+        n = next((i for i in range(0, min(len(heard), len(data)), FRAME)
+                  if heard[i:i + FRAME] != data[i:i + FRAME]), min(len(heard), len(data)))
+        raise AssertionError(f"frames were lost or altered: {(len(data) - len(heard)) / FRAME / 48:.1f} ms "
+                             f"are missing, the first difference is at {n / FRAME / 48:.1f} ms")
+
+
 def exact_audio_volume_and_cable(rig):
     node = rig.wait(rig.sink, "the output")
     props = node["info"]["props"]
@@ -137,12 +151,7 @@ def exact_audio_volume_and_cable(rig):
     data = write_wav(wav, 4)
     rig.play(wav).wait(15)
     rig.wait(lambda: any(n == "stop" for _, n in rig.tablet.events), "STOP after playback")
-    # A player that is late leaves silence, which is not ours to fix. Noise has
-    # no silent frames, so whatever remains without them must be the file.
-    silence = bytes(FRAME)
-    frames = (rig.tablet.audio[i:i + FRAME] for i in range(0, len(rig.tablet.audio), FRAME))
-    heard = b"".join(f for f in frames if f != silence)
-    assert heard == data, f"frames were lost or altered: {len(heard)} bytes of {len(data)}"
+    check_exact(rig.tablet, data)
     yield f"4 s of audio arrived bit for bit ({len(data)} bytes)"
 
     latency = [p["maxNs"] or p["minNs"] for p in rig.sink()["info"]["params"].get("ProcessLatency", [])
@@ -223,16 +232,20 @@ def stall(rig):
 def slow_speaker(rig):
     rig.wait(rig.sink, "the output")
     wav = os.path.join(rig.dir, "w.wav")
-    write_wav(wav, 8)
-    rig.play(wav)
-    rig.wait(lambda: rig.tablet.fills, "playback")
-    first = rig.tablet.fills[0][1] * 1000 / 48000
-    assert first > 110, f"only {first:.0f} ms at the start, so this tests nothing"
-    time.sleep(3)
-    recent = statistics.mean(f for _, f in rig.tablet.fills[-20:]) * 1000 / 48000
-    limit = rig.tablet.target / 48 + 45
-    assert recent < limit, f"still {recent:.0f} ms behind"
-    yield f"a speaker that needs 150 ms to wake up: from {first:.0f} to {recent:.0f} ms within 3 s"
+    data = write_wav(wav, 3)
+    rig.play(wav).wait(15)
+    t = rig.tablet
+    rig.wait(lambda: any(n == "stop" for _, n in t.events), "STOP after playback")
+    assert t.fills[0][0] - t.events[0][0] > 0.29, "the speaker was awake at once, so this tests nothing"
+    assert "catching up" not in rig.log(), "audio piled up and was dropped"
+    busy = os.getloadavg()[0] > os.cpu_count()
+    assert len(t.gap_times) <= busy, f"{len(t.gap_times)} gaps"
+    early = statistics.mean(f for at, f in t.fills if 0.1 < at - t.fills[0][0] < 1) / 48
+    assert abs(early - t.target / 48) < 25, f"started with {early:.0f} ms buffered"
+    if rig.drives:
+        check_exact(t, data)
+    yield (f"a speaker that needs 0.3 s to wake up: {early:.0f} ms buffered from the start, "
+           + ("nothing lost" if rig.drives else "nothing piled up"))
 
 
 def not_a_cable(rig):
@@ -266,7 +279,8 @@ GROUPS = [
     ],
     [
         (stall, {}),
-        (slow_speaker, {"warmup": 0.15}),
+        (slow_speaker, {"warmup": 0.3}),
+        (slow_speaker, {"warmup": 0.3, "props": {"priority.driver": 1}}),
         (not_a_cable, {"connection": "SOCKET"}),
         (not_authorized_yet, {"state": "UNAUTHORIZED"}),
         (busy_while_connecting, {"preload": "slow_threads.so"}),
