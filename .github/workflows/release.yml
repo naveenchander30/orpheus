@@ -1,0 +1,94 @@
+# Builds the packages, installs each one and plays silent audio through it to a
+# simulated tablet. A version tag also publishes them.
+name: release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  debian:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    steps:
+      - run: |
+          apt-get update
+          apt-get install -y --no-install-recommends git ca-certificates curl unzip gcc make pkg-config \
+            libpipewire-0.3-dev default-jdk-headless file
+      - uses: actions/checkout@v4
+      - run: git config --global --add safe.directory "$PWD"
+      - run: make source deb
+      - run: |
+          curl -fsSLo /usr/local/bin/appimagetool https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage
+          echo "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0  /usr/local/bin/appimagetool" | sha256sum -c
+          chmod +x /usr/local/bin/appimagetool
+          APPIMAGE_EXTRACT_AND_RUN=1 make appimage
+      - uses: actions/upload-artifact@v4
+        with: { name: debian, path: dist/ }
+
+  fedora:
+    runs-on: ubuntu-latest
+    container: fedora:43
+    steps:
+      - run: dnf install -y git curl unzip gcc make rpm-build pipewire-devel java-latest-openjdk-devel
+      - uses: actions/checkout@v4
+      - run: git config --global --add safe.directory "$PWD"
+      - run: make rpm
+      - uses: actions/upload-artifact@v4
+        with: { name: fedora, path: dist/*.rpm }
+
+  test:
+    needs: [debian, fedora]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:trixie", "ubuntu:rolling", "fedora:43", "fedora:44"]
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - name: Install the package
+        run: |
+          if command -v apt-get; then
+            apt-get update
+            DEBIAN_FRONTEND=noninteractive apt-get install -y ./dist/*.deb python3 pipewire-bin procps
+          else
+            dnf install -y ./dist/*.rpm python3 pipewire-utils procps-ng
+          fi
+          orpheus --version
+          orpheus status
+          test -s /usr/share/orpheus/orpheus-player.jar
+          test -s /usr/lib/systemd/user/orpheus.service
+      - name: Play through the package
+        run: &play |
+          export XDG_RUNTIME_DIR=$(mktemp -d) ORPHEUS=${ORPHEUS:-/usr/bin/orpheus}
+          python3 tests/test_stream.py exact_audio_volume_and_cable not_a_cable not_authorized_yet
+      - name: Unpack the AppImage
+        run: |
+          chmod +x dist/*.AppImage
+          dist/*.AppImage --appimage-extract > /dev/null
+          squashfs-root/AppRun --version
+      - name: Play through the AppImage
+        env: { ORPHEUS: squashfs-root/AppRun }
+        run: *play
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { path: dist, merge-multiple: true }
+      - run: |
+          cd dist
+          sha256sum * > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" * --verify-tag --title "Orpheus ${GITHUB_REF_NAME#v}" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
