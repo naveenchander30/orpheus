@@ -1,4 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#0d9488"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="32" font-weight="600" fill="#ffffff">O</text>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><rect width="128" height="128" fill="#12110f"/><g transform="translate(14.500 13) scale(1.03)"><path fill="#f2b233" d="M27.75 22H33.25V80H27.75ZM45.25 14H50.75V84H45.25ZM62.75 22H68.25V80H62.75Z"/><path fill="#f3efe6" d="M16 35H27.75V43H16ZM33.25 35H45.25V43H33.25ZM50.75 35H62.75V43H50.75ZM68.25 35H80V43H68.250ZM44 86H52V96H44Z"/><path fill="none" stroke="#f3efe6" stroke-width="8" d="M4 14C15 14 20 22 18 34C16 45 9 50 11 64C13 79 28 86 48 86C68 86 83 79 85 64C87 50 80 45 78 34C76 22 81 14 92 14"/><g fill="#f2b233"><circle cx="30.5" cy="20" r="6.750"/><path d="M48 0L56.500 15H39.500ZM59.250 13.500H71.750V26H59.250Z"/></g></g></svg>
