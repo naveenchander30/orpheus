@@ -171,7 +171,9 @@ static void on_tick(void *data, uint64_t expirations)
 		pos->clock.delay = 0;
 		pos->clock.rate_diff = speed;
 		pos->clock.next_nsec = s->next_time;
+#ifdef SPA_IO_CLOCK_FLAG_DISCONT	/* not in PipeWire 1.4 */
 		SPA_FLAG_UPDATE(pos->clock.flags, SPA_IO_CLOCK_FLAG_DISCONT, late);
+#endif
 	}
 	pw_stream_trigger_process(s->stream);
 }
