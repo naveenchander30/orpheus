@@ -10,6 +10,7 @@
 
 #include "adb.h"
 #include "log.h"
+#include "memory.h"
 #include "session.h"
 
 #ifndef PLAYER_PATH
@@ -230,7 +231,8 @@ static void usage(FILE *out)
 		"Usage: orpheus [options]          run in the foreground\n"
 		"       orpheus status             show which tablets are connected\n"
 		"\n"
-		"  -l, --latency MS     buffer on the tablet, 10 to 250 (default 50)\n"
+		"  -l, --latency MS     start with this buffer on the tablet, 10 to 250\n"
+		"                       (default 50, or what the tablet needed last time)\n"
 		"  -p, --player FILE    tablet player (default " PLAYER_PATH ")\n"
 		"  -v, --verbose        log buffer and clock measurements\n"
 		"      --allow-network  also use emulators and wireless debugging\n"
@@ -248,7 +250,7 @@ int main(int argc, char *argv[])
 		{ 0 },
 	};
 	struct app app = {
-		.config = { .player_path = PLAYER_PATH, .latency_ms = 50 },
+		.config = { .player_path = PLAYER_PATH, .latency_ms = 50, .remember = true },
 	};
 	int c, res;
 
@@ -256,10 +258,13 @@ int main(int argc, char *argv[])
 		switch (c) {
 		case 'l':
 			app.config.latency_ms = atoi(optarg);
-			if (app.config.latency_ms < 10 || app.config.latency_ms > 250) {
-				log_error("latency must be between 10 and 250 ms");
+			if (app.config.latency_ms < ORPHEUS_MIN_BUFFER_MS ||
+			    app.config.latency_ms > ORPHEUS_MAX_BUFFER_MS) {
+				log_error("latency must be between %u and %u ms",
+						ORPHEUS_MIN_BUFFER_MS, ORPHEUS_MAX_BUFFER_MS);
 				return 2;
 			}
+			app.config.remember = false;
 			break;
 		case 'p':
 			app.config.player_path = optarg;

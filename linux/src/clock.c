@@ -1,6 +1,5 @@
 #include "clock.h"
 
-#define WINDOW_NS	500000000ull
 /* Critically damped, settles in roughly 20 seconds. */
 #define KP		0.10
 #define KI		(KP * KP / 4.0)
@@ -29,7 +28,7 @@ bool orpheus_clock_update(struct orpheus_clock *c, uint64_t now_ns,
 	c->window_sum += fill_frames;
 	c->window_count++;
 
-	if (now_ns - c->window_start < WINDOW_NS)
+	if (now_ns - c->window_start < ORPHEUS_WINDOW_NS)
 		return false;
 
 	elapsed = (now_ns - c->window_start) / 1e9;

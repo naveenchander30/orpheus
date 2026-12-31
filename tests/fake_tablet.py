@@ -29,6 +29,7 @@ class FakeTablet:
         self.commands = []
         self.stall_until = 0.0
         self.player = None
+        self.greeted = None           # frames to buffer, as asked by the daemon
         self.trackers = []
         self.lock = threading.Lock()
         self.listener = socket.create_server(("127.0.0.1", 0))
@@ -125,7 +126,7 @@ class FakeTablet:
         magic, version, rate, channels, target = struct.unpack("<5I", self._read(conn, length))
         assert (kind, magic, version, rate, channels) == (HELLO, MAGIC, VERSION, 48000, 2)
         conn.sendall(struct.pack("<II5I", READY, 20, MAGIC, VERSION, rate, channels, target))
-        self.target = target
+        self.target = self.greeted = target
         self.written = self.played = 0.0
         self.running = self.started = self.awake = self.heard = False
         self.epoch = 0

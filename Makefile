@@ -8,7 +8,7 @@ ALL_CFLAGS := -std=gnu17 $(WARN) $(CFLAGS) $(shell pkg-config --cflags $(DEPS)) 
 	-DPLAYER_PATH='"$(PREFIX)/share/orpheus/orpheus-player.jar"'
 LIBS := $(shell pkg-config --libs $(DEPS)) -lm -pthread
 
-SRC := main session adb clock
+SRC := main session adb clock memory
 OBJ := $(SRC:%=$(BUILD)/%.o)
 PLAYER := $(BUILD)/orpheus-player.jar
 
@@ -42,6 +42,8 @@ uninstall:
 check: $(BUILD)/orpheus $(BUILD)/slow_threads.so
 	$(CC) -Wall -O2 -o $(BUILD)/test_clock tests/test_clock.c linux/src/clock.c -lm
 	$(BUILD)/test_clock
+	$(CC) -Wall -O2 -o $(BUILD)/test_memory tests/test_memory.c linux/src/memory.c
+	$(BUILD)/test_memory
 	python3 tests/test_stream.py
 
 $(BUILD)/slow_threads.so: tests/slow_threads.c | $(BUILD)

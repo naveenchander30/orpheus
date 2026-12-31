@@ -10,6 +10,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#define ORPHEUS_WINDOW_NS	500000000ull	/* one averaged measurement */
 #define ORPHEUS_MAX_CORRECTION	0.005	/* 0.5 %, less than a tenth of a semitone */
 
 struct orpheus_clock {

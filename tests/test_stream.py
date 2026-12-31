@@ -63,10 +63,20 @@ class Rig:
         self.wait(lambda: os.path.exists(os.path.join(self.dir, "pipewire-0")), "PipeWire")
         self.spawn("wireplumber")
         time.sleep(1)
-        env = {"PIPEWIRE_PROPS": json.dumps(props)} if props else {}
+        self.daemon_env = {"PIPEWIRE_PROPS": json.dumps(props)} if props else {}
         if preload:
-            env["LD_PRELOAD"] = os.path.join(os.path.dirname(os.path.abspath(DAEMON)), preload)
-        self.daemon = self.spawn(DAEMON, "--verbose", "--player", __file__, *options, env=env)
+            self.daemon_env["LD_PRELOAD"] = os.path.join(os.path.dirname(os.path.abspath(DAEMON)), preload)
+        self.start_daemon(*options)
+
+    def start_daemon(self, *options):
+        self.daemon = self.spawn(DAEMON, "--verbose", "--player", __file__, *options, env=self.daemon_env)
+
+    def restart_daemon(self, *options):
+        self.daemon.terminate()
+        assert self.daemon.wait(10) == 0
+        self.tablet.greeted = None
+        self.start_daemon(*options)
+        return self.wait(lambda: self.tablet.greeted, "the tablet to be greeted") / 48
 
     def spawn(self, *cmd, env=None):
         log = open(os.path.join(self.dir, os.path.basename(cmd[0]) + ".log"), "ab")
@@ -248,6 +258,34 @@ def slow_speaker(rig):
            + ("nothing lost" if rig.drives else "nothing piled up"))
 
 
+def remembers_the_buffer(rig):
+    rig.wait(rig.sink, "the output")
+    t = rig.tablet
+    assert t.greeted == 50 * 48
+    wav = os.path.join(rig.dir, "r.wav")
+    write_wav(wav, 6)
+    rig.play(wav)
+    rig.wait(lambda: t.fills, "playback")
+    for _ in range(3):
+        time.sleep(1)
+        t.stall_until = time.monotonic() + 0.15
+    time.sleep(1)
+    grown = t.target / 48
+    assert grown >= 60, "no gap, so this tests nothing"
+    path = os.path.join(rig.dir, "state/orpheus/FAKE123")
+    with open(path) as f:
+        saved = f.read()
+    assert saved.startswith(f"buffer {grown:.0f} ms"), saved
+    started = rig.restart_daemon()
+    assert started == grown, f"started with {started:.0f} ms, needed {grown:.0f}"
+    yield f"starts with the {grown:.0f} ms that the tablet needed last time"
+
+    started = rig.restart_daemon("--latency", "30")
+    with open(path) as f:
+        assert started == 30 and f.read() == saved, started
+    yield "--latency comes first, and does not change what was remembered"
+
+
 def not_a_cable(rig):
     time.sleep(3)
     assert rig.sink() is None, "used a tablet that is not on a cable"
@@ -281,6 +319,7 @@ GROUPS = [
         (stall, {}),
         (slow_speaker, {"warmup": 0.3}),
         (slow_speaker, {"warmup": 0.3, "props": {"priority.driver": 1}}),
+        (remembers_the_buffer, {}),
         (not_a_cable, {"connection": "SOCKET"}),
         (not_authorized_yet, {"state": "UNAUTHORIZED"}),
         (busy_while_connecting, {"preload": "slow_threads.so"}),

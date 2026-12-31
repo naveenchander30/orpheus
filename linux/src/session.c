@@ -23,6 +23,7 @@
 #include "adb.h"
 #include "clock.h"
 #include "log.h"
+#include "memory.h"
 #include "proto.h"
 
 #define REMOTE_PLAYER	"/data/local/tmp/orpheus-player.jar"
@@ -42,6 +43,7 @@
 /* A sleeping speaker needs up to 0.3 s. Do not let the apps hang for ever. */
 #define WAKE_TIMEOUT_NS	(1 * SPA_NSEC_PER_SEC)
 #define WAKE_CHECK_NS	(2 * SPA_NSEC_PER_MSEC)
+#define SAVE_EVERY_S	600
 /* Beyond this much delay, catch up by dropping instead of speeding up. */
 #define EXCESS_FRAMES	(ORPHEUS_RATE / 10)
 /* The reading that shows a delay is often taken while it still grows. Right after
@@ -52,6 +54,7 @@
 struct session {
 	struct session_config config;
 	char serial[128];
+	char id[128];			/* the same, safe in names of nodes and files */
 	char model[64];
 
 	/* main thread */
@@ -69,6 +72,10 @@ struct session {
 	struct spa_io_position *position;
 	uint64_t next_time;
 	double applied_rate;
+
+	/* network thread */
+	struct orpheus_memory memory;
+	double saved_clean_s;
 
 	/* shared */
 	atomic_bool quit;
@@ -302,10 +309,7 @@ static int sink_create(struct session *s)
 
 	/* The name must not change between connections: it is how the desktop
 	 * remembers the volume and that this was the chosen output. */
-	snprintf(name, sizeof(name), "orpheus.%s", s->serial);
-	for (char *c = name; *c; c++)
-		if (strchr("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-", *c) == NULL)
-			*c = '_';
+	snprintf(name, sizeof(name), "orpheus.%s", s->id);
 
 	props = pw_properties_new(
 			PW_KEY_MEDIA_CLASS, "Audio/Sink",
@@ -396,6 +400,16 @@ static int do_latency(struct spa_loop *loop, bool async, uint32_t seq,
 	pw_stream_update_params(s->stream, params, 2);
 	log_info("%s: delay to the speaker is %u ms", s->model,
 			(unsigned) (latency_ns / SPA_NSEC_PER_MSEC));
+	return 0;
+}
+
+static int do_save(struct spa_loop *loop, bool async, uint32_t seq,
+		const void *data, size_t size, void *user_data)
+{
+	struct session *s = user_data;
+
+	if (!orpheus_memory_save(data, s->id))
+		log_debug("%s: cannot remember its buffer: %s", s->model, strerror(errno));
 	return 0;
 }
 
@@ -511,11 +525,20 @@ static int start_audio(struct session *s, struct link *l, double missing)
 	return 0;
 }
 
+/* Writing a file could stall the audio, so the main thread does it. */
+static void save_memory(struct session *s)
+{
+	s->saved_clean_s = s->memory.clean_s;
+	if (s->config.remember)
+		pw_loop_invoke(s->config.loop, do_save, 0,
+				&s->memory, sizeof(s->memory), false, s);
+}
+
 static int handle_status(struct session *s, struct link *l,
 		const struct orpheus_status *status)
 {
 	uint64_t now = now_ns(), last = atomic_load(&s->last_cycle), latency;
-	uint32_t index;
+	uint32_t index, buffer_ms = status->target_frames * 1000 / ORPHEUS_RATE;
 	double fill, since, target, excess;
 
 	if (!l->started || status->epoch != l->epoch)
@@ -534,9 +557,10 @@ static int handle_status(struct session *s, struct link *l,
 		return 0;
 	if (status->underruns != l->underruns) {
 		log_info("%s: %u gaps so far, buffer now %u ms", s->model,
-				status->underruns,
-				status->target_frames * 1000 / ORPHEUS_RATE);
+				status->underruns, buffer_ms);
 		l->underruns = status->underruns;
+		orpheus_memory_gap(&s->memory, buffer_ms);
+		save_memory(s);
 	}
 
 	/* The laptop produces in steps and the tablet plays continuously, so
@@ -550,6 +574,10 @@ static int handle_status(struct session *s, struct link *l,
 	if (!orpheus_clock_update(&l->clock, now, fill, target, ORPHEUS_RATE))
 		return 0;
 	atomic_store(&s->speed, l->clock.speed);
+	if (orpheus_memory_played(&s->memory, buffer_ms, s->config.latency_ms,
+				ORPHEUS_WINDOW_NS / 1e9) ||
+	    s->memory.clean_s > s->saved_clean_s + SAVE_EVERY_S)
+		save_memory(s);
 	log_debug("%s: fill %.1f ms, target %.1f ms, speed %+.0f ppm, output %.1f ms, "
 			"longest cycle %.1f ms, slowest send %.1f ms",
 			s->model, l->clock.fill * 1000 / ORPHEUS_RATE,
@@ -619,7 +647,8 @@ static int handshake(struct session *s, struct link *l)
 		.version = ORPHEUS_VERSION,
 		.rate = ORPHEUS_RATE,
 		.channels = ORPHEUS_CHANNELS,
-		.target_frames = s->config.latency_ms * ORPHEUS_RATE / 1000,
+		.target_frames = (s->config.remember ? s->memory.buffer_ms :
+				s->config.latency_ms) * ORPHEUS_RATE / 1000,
 	};
 	struct {
 		struct orpheus_header header;
@@ -766,6 +795,15 @@ struct session *session_new(const struct session_config *config,
 	s->config = *config;
 	snprintf(s->serial, sizeof(s->serial), "%s", serial);
 	snprintf(s->model, sizeof(s->model), "%s", model[0] ? model : "Android tablet");
+	snprintf(s->id, sizeof(s->id), "%s", serial);
+	for (char *c = s->id; *c; c++)
+		if (strchr("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-", *c) == NULL)
+			*c = '_';
+	s->memory.buffer_ms = config->latency_ms;
+	if (config->remember && orpheus_memory_load(&s->memory, s->id) &&
+	    s->memory.buffer_ms != config->latency_ms)
+		log_info("%s: needed a buffer of %u ms last time", s->model, s->memory.buffer_ms);
+	s->saved_clean_s = s->memory.clean_s;
 	atomic_store(&s->speed, 1.0);
 	atomic_store(&s->present, true);
 	spa_ringbuffer_init(&s->ring);

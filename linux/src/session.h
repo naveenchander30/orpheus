@@ -10,7 +10,8 @@ struct session_config {
 	struct pw_loop *loop;		/* main loop */
 	struct pw_core *core;
 	const char *player_path;	/* orpheus-player.jar on this machine */
-	uint32_t latency_ms;
+	uint32_t latency_ms;		/* buffer on the tablet to start with */
+	bool remember;			/* start with what it needed last time */
 };
 
 struct session *session_new(const struct session_config *config,
